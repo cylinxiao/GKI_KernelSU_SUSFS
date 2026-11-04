@@ -637,12 +637,14 @@ CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
         import datetime
         current_time = self.config.kernel_build_time or datetime.datetime.utcnow().strftime("%a %b %d %H:%M:%S UTC %Y")
         logger.info(f"uname -v 编译时间{'固定' if self.config.kernel_build_time else ''}为 {current_time}")
+        time_written = False
         mkcompile_h = self.work_dir / "common/scripts/mkcompile_h"
         if mkcompile_h.exists():
             with open(mkcompile_h, "r") as f:
                 content = f.read()
-            content = content.replace('UTS_VERSION="$(echo $UTS_VERSION $CONFIG_FLAGS $TIMESTAMP | cut -b -$UTS_LEN)"',
-                                    f'UTS_VERSION="#1 SMP PREEMPT {current_time}"')
+            anchor = 'UTS_VERSION="$(echo $UTS_VERSION $CONFIG_FLAGS $TIMESTAMP | cut -b -$UTS_LEN)"'
+            time_written |= anchor in content
+            content = content.replace(anchor, f'UTS_VERSION="#1 SMP PREEMPT {current_time}"')
             with open(mkcompile_h, "w") as f:
                 f.write(content)
 
@@ -651,9 +653,14 @@ CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
             if init_makefile.exists():
                 with open(init_makefile, "r") as f:
                     content = f.read()
-                content = content.replace('$(preempt-flag-y) "$(build-timestamp)"', f'$(preempt-flag-y) "{current_time}"')
+                anchor = '$(preempt-flag-y) "$(build-timestamp)"'
+                time_written |= anchor in content
+                content = content.replace(anchor, f'$(preempt-flag-y) "{current_time}"')
                 with open(init_makefile, "w") as f:
                     f.write(content)
+        # 要求固定编译时间却没找到写入位置时直接失败，免得编完才发现 uname -v 不对
+        if self.config.kernel_build_time and not time_written:
+            raise RuntimeError("找不到写入编译时间的位置(mkcompile_h / init/Makefile)，kernel_build_time 无法生效")
 
         if not (self.work_dir / "build/build.sh").exists():
             bazel_build = self.work_dir / "common/BUILD.bazel"
