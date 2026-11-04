@@ -122,6 +122,8 @@ class BuildConfig:
     kernel_ref: Optional[str] = None
     # 设备 uname -r 的完整值，需与 kernel_ref 一起使用，让编出的版本号与设备一致
     kernel_release: Optional[str] = None
+    # 写进 uname -v 的编译时间（如 "Tue Jan 21 13:39:43 UTC 2025"），让编出的内核与原厂一致；默认用实际编译时间
+    kernel_build_time: Optional[str] = None
 
     def __post_init__(self):
         self._validate_android_version()
@@ -132,6 +134,10 @@ class BuildConfig:
         self._set_build_id()
 
     def _validate_kernel_pin(self):
+        # 会被写进 mkcompile_h / init/Makefile，只接受 date 默认格式
+        time_re = r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} [A-Z]{2,5} \d{4}"
+        if self.kernel_build_time and not re.fullmatch(time_re, self.kernel_build_time):
+            raise ValueError(f"无效的 kernel_build_time: {self.kernel_build_time}（应形如 Tue Jan 21 13:39:43 UTC 2025）")
         if self.kernel_ref and not re.fullmatch(r"[0-9a-f]{40}|android\d+-\d+\.\d+-\d{4}-\d{2}_r\d+", self.kernel_ref):
             raise ValueError(f"无效的 kernel_ref: {self.kernel_ref}（应为发布 tag 或 40 位提交）")
         if not self.kernel_release:
@@ -205,6 +211,7 @@ class BuildConfig:
             "build_id": self.build_id,
             "kernel_ref": self.kernel_ref,
             "kernel_release": self.kernel_release,
+            "kernel_build_time": self.kernel_build_time,
         }
 
 

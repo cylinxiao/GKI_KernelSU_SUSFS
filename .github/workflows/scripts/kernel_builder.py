@@ -635,7 +635,8 @@ CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
                 self._pin_kernel_release(setlocalversion)
 
         import datetime
-        current_time = datetime.datetime.utcnow().strftime("%a %b %d %H:%M:%S UTC %Y")
+        current_time = self.config.kernel_build_time or datetime.datetime.utcnow().strftime("%a %b %d %H:%M:%S UTC %Y")
+        logger.info(f"uname -v 编译时间{'固定' if self.config.kernel_build_time else ''}为 {current_time}")
         mkcompile_h = self.work_dir / "common/scripts/mkcompile_h"
         if mkcompile_h.exists():
             with open(mkcompile_h, "r") as f:
