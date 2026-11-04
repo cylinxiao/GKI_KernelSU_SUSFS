@@ -96,6 +96,7 @@ CONFIG_KSU_SUSFS_ENABLE_LOG=y
 CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
 CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
 CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
 """
 
     ZRAM_CONFIG_5_10 = "CONFIG_ZSMALLOC=y\nCONFIG_ZRAM=y\nCONFIG_MODULE_SIG=n\nCONFIG_CRYPTO_LZO=y\nCONFIG_ZRAM_DEF_COMP_LZ4KD=y\n"
@@ -278,6 +279,35 @@ CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
             self._chdir(self.work_dir)
         if ksu_dir.exists():
             self._annotate_ksu_fallthrough(ksu_dir)
+            self._backfill_susfs_kconfig(ksu_dir)
+
+    def _backfill_susfs_kconfig(self, ksu_dir: Path):
+        # SUSFS 11-01 起把 priority_uid_filter 改成编译开关 KSU_SUSFS_PRIORITY_UID_FILTER，开关定义在它给
+        # 上游 KernelSU 的补丁里。SukiSU builtin 自带 SUSFS 集成，Kconfig 里还没有这个开关，却无条件调用
+        # susfs_set_priority_uid_filter 等函数，开关未定义就编不过。照 SUSFS 原文补上（默认开启）
+        symbol = "KSU_SUSFS_PRIORITY_UID_FILTER"
+        header = self.susfs_dir / "kernel_patches/include/linux/susfs.h"
+        kconfig = ksu_dir / "kernel/Kconfig"
+        if not header.exists() or not kconfig.exists():
+            return
+        if f"CONFIG_{symbol}" not in header.read_text(encoding="utf-8"):
+            return
+        content = kconfig.read_text(encoding="utf-8")
+        if re.search(rf"^config {symbol}\s*$", content, re.M):
+            return
+        menu = re.search(r'^menu "KernelSU - SUSFS"\s*$.*?(?=^endmenu)', content, re.M | re.S)
+        if not menu:
+            raise RuntimeError(f"KernelSU Kconfig 里找不到 SUSFS 菜单，无法补上 {symbol}")
+        entry = (f"config {symbol}\n"
+                 '\tbool "Enable to allow adding user-defined uids that will be hidden from '
+                 'getpriority/setpriority/ioprio_get/ioprio_set syscall"\n'
+                 "\tdepends on KSU_SUSFS\n"
+                 "\tdefault y\n"
+                 "\thelp\n"
+                 "\t  - Allow hiding user-defined uids from syscalls like getpriority/setpriority/ioprio_get/ioprio_set.\n"
+                 "\t  - Effective on all processes with uid >= 10000.\n\n")
+        kconfig.write_text(content[:menu.end()] + entry + content[menu.end():], encoding="utf-8")
+        logger.info(f"已在 KernelSU Kconfig 的 SUSFS 菜单里补上 {symbol}（SUSFS 需要，SukiSU 还没有）")
 
     def _annotate_ksu_fallthrough(self, ksu_dir: Path):
         # SukiSU 0b666cad 为兼容 4.14 把 fallthrough; 改成了 /* fall through */ 注释，
