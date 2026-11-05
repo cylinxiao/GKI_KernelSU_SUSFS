@@ -134,8 +134,9 @@ class BuildConfig:
         self._set_build_id()
 
     def _validate_kernel_pin(self):
-        # 会被写进 mkcompile_h / init/Makefile，只接受 date 默认格式
-        time_re = r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]{2,5} [0-9]{4}"
+        # 会被写进 mkcompile_h / init/Makefile，只接受 date 格式。日期可以是 "Jan  1"（date 默认补空格）
+        # 也可以是 "Dec 4"（小米 5.10 等原厂内核，一位数前只有一个空格）
+        time_re = r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9]?[0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} [A-Z]{2,5} [0-9]{4}"
         if self.kernel_build_time and not re.fullmatch(time_re, self.kernel_build_time):
             raise ValueError(f"无效的 kernel_build_time: {self.kernel_build_time}（应形如 Tue Jan 21 13:39:43 UTC 2025）")
         if self.kernel_ref and not re.fullmatch(r"[0-9a-f]{40}|android\d+-\d+\.\d+-\d{4}-\d{2}_r\d+", self.kernel_ref):
