@@ -97,7 +97,15 @@ OP8E_PATCH_URL = "https://github.com/zzh20188/GKI_KernelSU_SUSFS/raw/refs/heads/
 # 一个 16 字节、版本号为 0 的空 kpimg，刷入后开机即死。改用 kptools + 同版本 kpimg 显式修补。
 # 0.14.0 的 tag 源码是 ABI v1，但 release 里的 kpimg 是 10-26 按 d958d258 重编后覆盖上传的，
 # 实际为 ABI v2，与 SukiSU builtin 的 ABI v2 桥接配套（需要内核端不早于 c02870ac）。
-KPM_PATCH_BASE_URL = "https://github.com/SukiSU-Ultra/SukiSU_KernelPatch_patch/releases/download/0.14.0"
+KPM_PATCH_REPO = "SukiSU-Ultra/SukiSU_KernelPatch_patch"
+KPM_PATCH_TAG = "0.14.0"
+KPM_PATCH_BASE_URL = f"https://github.com/{KPM_PATCH_REPO}/releases/download/{KPM_PATCH_TAG}"
+# 本地文件名 -> (release 里的文件名, sha256)。sha256 取自 GitHub release 公布的 digest；
+# kpimg 这个值与本地工具 KNOWN_KPIMG_ABI 里核实过的 ABI v2 一致。换版本时两处一起改
+KPM_ASSETS = {
+    "kptools": ("kptools-linux", "a6b912ca964d35427d7fbcd87273abac604970e9746fa0613362be971f07259d"),
+    "kpimg": ("kpimg", "ab020f31ca1c058603917e46d8a6691fbce0dd5cdc135a9cd8dc780e89472716"),
+}
 
 
 @dataclass

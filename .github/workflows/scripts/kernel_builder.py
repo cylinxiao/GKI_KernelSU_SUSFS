@@ -3,33 +3,18 @@ import subprocess
 import logging
 import re
 import secrets
+import shutil
 from pathlib import Path
 from typing import Optional, Callable
 from dataclasses import dataclass, field
 
 from config import (BuildConfig, KSU_REPO_CONFIG, SUSFS_REPO_CONFIG, SUKISU_PATCH_REPO_CONFIG,
                    ANYKERNEL_CONFIG, KERNEL_PATCHES_CONFIG, BBG_CONFIG, TOOLCHAIN_CONFIG,
-                   LEGACY_FIXES, OP8E_PATCH_URL, KPM_PATCH_BASE_URL)
+                   LEGACY_FIXES, OP8E_PATCH_URL)
+from kpm_tools import ensure_kpm_tools
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
-
-# KPM 修补用的两个文件：(本地文件名, release 里的文件名)
-KPM_DOWNLOADS = (("kptools", "kptools-linux"), ("kpimg", "kpimg"))
-# 文件头：kptools 是 Linux 可执行文件，kpimg 以 KP1158 开头（换 config.KPM_PATCH_BASE_URL 的版本时要核对）
-KPM_FILE_MAGIC = {"kptools": b"\x7fELF", "kpimg": b"KP1158"}
-# GitHub 下载超时会返回 504 错误网页；不加 -f 的 curl 会把网页当文件存下来，所以要 -f 并重试。
-# 这一步在编译完成之后，失败就白编了：重试窗口放宽到约 2 分钟，并限制单次时长，连接卡住也能触发重试
-CURL_DOWNLOAD = ("curl -fLSs --connect-timeout 30 --max-time 300 "
-                 "--retry 6 --retry-delay 20 --retry-all-errors")
-
-
-def check_kpm_download(name: str, data: bytes) -> None:
-    """下载的 kptools / kpimg 文件头不对时报错（通常是下到了 GitHub 的错误网页）。"""
-    if not data.startswith(KPM_FILE_MAGIC[name]):
-        head = data[:80].decode("ascii", errors="replace").replace("\n", " ")
-        raise RuntimeError(f"下载的 {name} 不是有效文件（{len(data)} 字节，开头: {head!r}），"
-                           "多半是 GitHub 下载出错，重新编译即可")
 
 
 @dataclass
@@ -132,6 +117,7 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         self.kernel_patches_dir = self.workspace / "kernel_patches"
         self.toolchain_dir = self.workspace / "toolchain"
         self.mkbootimg_dir = self.workspace / "mkbootimg"
+        self.kpm_tools: Optional[dict] = None
         self._setup_env()
 
     def _setup_env(self):
@@ -823,8 +809,18 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
             logger.error(f"编译过程出错: {e}")
             return False
 
+    def _needs_kpm(self) -> bool:
+        return self.config.use_kpm and self.config.kernel_version != "6.6"
+
+    def prepare_kpm_tools(self):
+        """编译前就备好 kptools / kpimg：要下载且下载失败时立刻结束，不白编十几分钟。"""
+        if self._needs_kpm() and self.kpm_tools is None:
+            # 有令牌就带上（匿名访问 API 每小时只有 60 次）；工作流默认不给这一步令牌，通常为空
+            token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+            self.kpm_tools = ensure_kpm_tools(self.workspace / "kpm-tools", token=token)
+
     def patch_kpm_image(self):
-        if not self.config.use_kpm or self.config.kernel_version == "6.6":
+        if not self._needs_kpm():
             return
         logger.info("=== 修补 Image 文件 (KPM) ===")
         self._chdir(self.work_dir)
@@ -840,13 +836,13 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         # kptools 显式指定 kpimg 修补当前目录的 Image，输出 oImage。
         # 注入空 kpimg 的镜像刷入后开机即死，因此检查 oImage 里确实带有 KernelPatch。
         # superkey 每次构建随机生成且不写日志：公开仓库的日志里不能留下固定口令
-        for name, asset in KPM_DOWNLOADS:
-            self._run_cmd(f"{CURL_DOWNLOAD} {KPM_PATCH_BASE_URL}/{asset} -o {name}")
-            check_kpm_download(name, (image_dir / name).read_bytes())
-        self._run_cmd("chmod 755 kptools")
+        self.prepare_kpm_tools()
+        # 复制一份再加执行权限：仓库里的文件在 Windows 上提交时不一定带 x 位
+        shutil.copyfile(self.kpm_tools["kptools"], image_dir / "kptools")
+        os.chmod(image_dir / "kptools", 0o755)
         skey = secrets.token_hex(16)
-        subprocess.run(["./kptools", "-p", "-i", "Image", "-k", "kpimg", "-s", skey, "-o", "oImage"],
-                       cwd=image_dir, check=False)
+        subprocess.run(["./kptools", "-p", "-i", "Image", "-k", str(self.kpm_tools["kpimg"]),
+                        "-s", skey, "-o", "oImage"], cwd=image_dir, check=False)
         patched = image_dir / "oImage"
         if not patched.exists() or b"KernelPatch" not in patched.read_bytes():
             raise RuntimeError("KPM 修补后的 Image 中没有 KernelPatch，kpimg 未注入")
@@ -940,6 +936,7 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         logger.info("=" * 50)
 
         try:
+            self.prepare_kpm_tools()
             self.clone_repositories()
             self.clone_toolchain()
             self.setup_repo_tool()
