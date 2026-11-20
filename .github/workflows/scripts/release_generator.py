@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).parent))
-from config import KERNEL_VERSION
+from config import KERNEL_VERSION, KSU_REPO
 
 
 class ReleaseGenerator:
@@ -30,10 +30,10 @@ class ReleaseGenerator:
 
     def get_ksu_info(self) -> tuple:
         ksu_tag, ksu_commit = "latest", "unknown"
-        tags = self._fetch_json("https://api.github.com/repos/SukiSU-Ultra/SukiSU-Ultra/git/refs/tags")
+        tags = self._fetch_json(f"https://api.github.com/repos/{KSU_REPO}/git/refs/tags")
         if tags:
             ksu_tag = tags[-1]['ref'].split('/')[-1]
-        ref = self._fetch_json("https://api.github.com/repos/SukiSU-Ultra/SukiSU-Ultra/git/ref/heads/main")
+        ref = self._fetch_json(f"https://api.github.com/repos/{KSU_REPO}/git/ref/heads/main")
         if ref:
             ksu_commit = ref['object']['sha'][:7]
         return ksu_tag, ksu_commit

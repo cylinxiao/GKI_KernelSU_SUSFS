@@ -3,24 +3,26 @@ from typing import Optional
 from enum import Enum
 import re
 import urllib.request
-import ssl
+
+# SUSFS 上游（simonpunk）。原来用的 GitHub 镜像 ShirkNeko/susfs4ksu 已随账号一起删除（2026-11），
+# SukiSU（现名 SukiSU-Nova）的文档里 SUSFS 也指向这里。分支名与镜像相同（gki-android14-6.1 等）
+SUSFS_REPO_URL = "https://gitlab.com/simonpunk/susfs4ksu"
+SUSFS_HEADER_URL = SUSFS_REPO_URL + "/-/raw/{branch}/kernel_patches/include/linux/susfs.h"
+# SukiSU-Ultra 于 2026-11 改名 SukiSU-Nova；旧地址目前还会跳转，但不能指望一直有效
+KSU_REPO = "SukiSU-Nova/SukiSU-Nova"
 
 
 def get_susfs_version() -> str:
     """从 susfs 仓库获取版本号"""
-    ssl_ctx = ssl.create_default_context()
-    ssl_ctx.check_hostname = False
-    ssl_ctx.verify_mode = ssl.CERT_NONE
-
     # 尝试多个分支获取版本号
-    branches = ["gki-android15-6.6", "gki-android14-6.1", "gki-android13-5.15", "gki-android12-5.10", "main"]
+    branches = ["gki-android15-6.6", "gki-android14-6.1", "gki-android13-5.15", "gki-android12-5.10"]
     version_pattern = re.compile(r'#define\s+SUSFS_VERSION\s+"([^"]+)"')
 
     for branch in branches:
         try:
-            url = f"https://raw.githubusercontent.com/ShirkNeko/susfs4ksu/{branch}/kernel_patches/include/linux/susfs.h"
+            url = SUSFS_HEADER_URL.format(branch=branch)
             req = urllib.request.Request(url, headers={'User-Agent': 'Python'})
-            with urllib.request.urlopen(req, context=ssl_ctx, timeout=10) as response:
+            with urllib.request.urlopen(req, timeout=10) as response:
                 content = response.read().decode('utf-8')
                 match = version_pattern.search(content)
                 if match:
@@ -64,15 +66,16 @@ ANDROID_KERNEL_MAP = {
 }
 
 # 仓库配置
-KSU_REPO_CONFIG = {"repo_url": "https://github.com/SukiSU-Ultra/SukiSU-Ultra.git",
+KSU_REPO_CONFIG = {"repo_url": f"https://github.com/{KSU_REPO}.git",
                     "branch": "main",
-                    "setup_script": "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh"}
+                    # 用 builtin 分支的 setup.sh：main 分支的已改为从作者自建服务器克隆（2026-11-17 起）
+                    "setup_script": f"https://raw.githubusercontent.com/{KSU_REPO}/builtin/kernel/setup.sh"}
 
 # SUSFS 仓库配置
-SUSFS_REPO_CONFIG = {"repo_url": "https://github.com/ShirkNeko/susfs4ksu.git"}
+SUSFS_REPO_CONFIG = {"repo_url": f"{SUSFS_REPO_URL}.git"}
 
-# SukiSU Patch 仓库配置
-SUKISU_PATCH_REPO_CONFIG = {"repo_url": "https://github.com/ShirkNeko/SukiSU_patch.git"}
+# SukiSU Patch 仓库配置（原 ShirkNeko/SukiSU_patch，已转到 SukiSU-Nova 组织下）
+SUKISU_PATCH_REPO_CONFIG = {"repo_url": "https://github.com/SukiSU-Nova/SukiSU_patch.git"}
 
 # AnyKernel3 仓库配置
 ANYKERNEL_CONFIG = {"repo_url": "https://github.com/WildPlusKernel/AnyKernel3.git", "branch": "gki-2.0"}
@@ -93,11 +96,11 @@ LEGACY_FIXES = {
     "android12-5.10-below-136": {"url": "https://github.com/zzh20188/GKI_KernelSU_SUSFS/raw/refs/heads/legacy/fdinfo.c.patch", "min_sub_level": 136},
 }
 OP8E_PATCH_URL = "https://github.com/zzh20188/GKI_KernelSU_SUSFS/raw/refs/heads/dev/hmbird_patch.c"
-# SukiSU-Ultra 官方 KernelPatch 发布：0.13.9 起 patch_linux 不再内置 kpimg，裸跑只会注入
+# SukiSU 官方 KernelPatch 发布：0.13.9 起 patch_linux 不再内置 kpimg，裸跑只会注入
 # 一个 16 字节、版本号为 0 的空 kpimg，刷入后开机即死。改用 kptools + 同版本 kpimg 显式修补。
 # 0.14.0 的 tag 源码是 ABI v1，但 release 里的 kpimg 是 10-26 按 d958d258 重编后覆盖上传的，
 # 实际为 ABI v2，与 SukiSU builtin 的 ABI v2 桥接配套（需要内核端不早于 c02870ac）。
-KPM_PATCH_REPO = "SukiSU-Ultra/SukiSU_KernelPatch_patch"
+KPM_PATCH_REPO = "SukiSU-Nova/SukiSU_KernelPatch_patch"
 KPM_PATCH_TAG = "0.14.0"
 KPM_PATCH_BASE_URL = f"https://github.com/{KPM_PATCH_REPO}/releases/download/{KPM_PATCH_TAG}"
 # 本地文件名 -> (release 里的文件名, sha256)。sha256 取自 GitHub release 公布的 digest；

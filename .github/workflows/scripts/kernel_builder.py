@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional, Callable
 from dataclasses import dataclass, field
 
-from config import (BuildConfig, KSU_REPO_CONFIG, SUSFS_REPO_CONFIG, SUKISU_PATCH_REPO_CONFIG,
+from config import (BuildConfig, KSU_REPO, KSU_REPO_CONFIG, SUSFS_REPO_CONFIG, SUKISU_PATCH_REPO_CONFIG,
                    ANYKERNEL_CONFIG, KERNEL_PATCHES_CONFIG, BBG_CONFIG, TOOLCHAIN_CONFIG,
                    LEGACY_FIXES, OP8E_PATCH_URL)
 from kpm_tools import ensure_kpm_tools
@@ -138,32 +138,43 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         if not self.config.susfs_commit or not self.susfs_dir.exists():
             return
         self._chdir(self.susfs_dir)
+        # 明确指定了 SUSFS 提交，切不过去就停下，不能悄悄用分支最新代码编译
+        # （例如从已删除的 ShirkNeko 镜像抄来的提交号，上游 GitLab 上不一定有）
+        self._run_cmd("git fetch origin", check=False)
         if self.config.susfs_commit.startswith("HEAD~"):
-            self._run_cmd("git fetch origin", check=False)
-            self._run_cmd(f"git reset --hard {self.config.susfs_commit}", check=False)
+            self._run_cmd(f"git reset --hard {self.config.susfs_commit}", check=True)
         else:
-            self._run_cmd("git fetch origin", check=False)
-            self._run_cmd(f"git checkout {self.config.susfs_commit}", check=False)
+            self._run_cmd(f"git checkout {self.config.susfs_commit}", check=True)
         self._chdir(self.workspace)
 
     def clone_repositories(self):
         logger.info("=== 开始克隆仓库 ===")
-        for name, repo_dir, url, branch in [
-            ("SUSFS", self.susfs_dir, SUSFS_REPO_CONFIG['repo_url'], self.config.kernel_branch),
-            ("SukiSU Patch", self.sukisu_patch_dir, SUKISU_PATCH_REPO_CONFIG['repo_url'], None),
-            ("AnyKernel3", self.anykernel_dir, ANYKERNEL_CONFIG['repo_url'], ANYKERNEL_CONFIG['branch']),
-            ("Kernel Patches", self.kernel_patches_dir, KERNEL_PATCHES_CONFIG['repo_url'], None),
+        for name, repo_dir, url, branch, required in [
+            ("SUSFS", self.susfs_dir, SUSFS_REPO_CONFIG['repo_url'], self.config.kernel_branch, True),
+            ("SukiSU Patch", self.sukisu_patch_dir, SUKISU_PATCH_REPO_CONFIG['repo_url'], None, True),
+            ("AnyKernel3", self.anykernel_dir, ANYKERNEL_CONFIG['repo_url'], ANYKERNEL_CONFIG['branch'], True),
+            # 目前没有步骤用到它，克隆失败不影响编译
+            ("Kernel Patches", self.kernel_patches_dir, KERNEL_PATCHES_CONFIG['repo_url'], None, False),
         ]:
-            if not repo_dir.exists():
-                cmd = f"git clone {url}"
-                if branch:
-                    cmd += f" -b {branch}"
-                logger.info(f"克隆 {name}...")
-                self._run_cmd(cmd, check=False)
-            else:
+            if repo_dir.exists():
                 logger.info(f"{name} 已存在，跳过")
+                continue
+            self._clone_repo(name, url, branch, required)
         self._apply_susfs_commit()
         logger.info("=== 仓库克隆完成 ===")
+
+    def _clone_repo(self, name: str, url: str, branch: Optional[str], required: bool):
+        # 第三方仓库删除或改名后 git clone 会失败；必需的仓库不在就立即停下，
+        # 不能带着缺失的源码继续编译（曾因 SUSFS 仓库消失而跑到打补丁阶段才报一个难懂的错）
+        cmd = f"git clone {url}" + (f" -b {branch}" if branch else "")
+        logger.info(f"克隆 {name}...")
+        if self._run_cmd(cmd, check=False).returncode == 0:
+            return
+        message = (f"克隆 {name} 失败: {url}" + (f"（分支 {branch}）" if branch else "")
+                   + "。仓库可能已删除、改名，或网络不通")
+        if required:
+            raise RuntimeError(message)
+        logger.warning(message)
 
     def clone_toolchain(self):
         logger.info("=== 克隆工具链 ===")
@@ -271,18 +282,20 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
     def add_kernelsu(self):
         logger.info("=== 添加 KernelSU ===")
         self._chdir(self.work_dir)
-        setup_url = (f"https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/{self.config.kernelsu_commit}/kernel/setup.sh"
+        setup_url = (f"https://raw.githubusercontent.com/{KSU_REPO}/{self.config.kernelsu_commit}/kernel/setup.sh"
                     if self.config.kernelsu_commit else KSU_REPO_CONFIG["setup_script"])
         self._run_cmd(f"curl -LSs {setup_url} | bash -s builtin", check=False)
         ksu_dir = self.work_dir / "KernelSU"
-        if self.config.kernelsu_commit and ksu_dir.exists():
+        if not ksu_dir.exists():
+            # setup.sh 下载或克隆失败时以前会继续编译，得到一个不带 KernelSU 的内核
+            raise RuntimeError(f"KernelSU 安装失败: {setup_url} 执行后没有 KernelSU 目录")
+        if self.config.kernelsu_commit:
             self._chdir(ksu_dir)
             self._run_cmd(f"git checkout {self.config.kernelsu_commit}", check=True)
             self._pin_ksu_version(ksu_dir)
             self._chdir(self.work_dir)
-        if ksu_dir.exists():
-            self._annotate_ksu_fallthrough(ksu_dir)
-            self._backfill_susfs_kconfig(ksu_dir)
+        self._annotate_ksu_fallthrough(ksu_dir)
+        self._backfill_susfs_kconfig(ksu_dir)
 
     def _backfill_susfs_kconfig(self, ksu_dir: Path):
         # SUSFS 11-01 起把 priority_uid_filter 改成编译开关 KSU_SUSFS_PRIORITY_UID_FILTER，开关定义在它给
@@ -381,20 +394,20 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         self._chdir(self.work_dir)
         common_dir = self.work_dir / "common"
         susfs_patch = self.susfs_dir / "kernel_patches" / self.config.get_susfs_patch_filename()
-        if susfs_patch.exists():
-            self._run_cmd(f"cp {susfs_patch} {common_dir}/", check=False)
+        if not susfs_patch.exists():
+            # 以前这里静默跳过，编出来的内核没有 SUSFS，后面的补丁步骤才报错
+            raise RuntimeError(f"SUSFS 仓库里没有 {susfs_patch.name}（分支 {self.config.kernel_branch}），"
+                               "没有 SUSFS 不能继续编译")
         for src, dst in [
             (self.susfs_dir / "kernel_patches/fs", common_dir / "fs/"),
             (self.susfs_dir / "kernel_patches/include/linux", common_dir / "include/linux/"),
         ]:
             if src.exists():
                 self._run_cmd(f"cp -r {src}/* {dst}", check=False)
-        if susfs_patch.exists():
-            patch_file = common_dir / self.config.get_susfs_patch_filename()
-            if patch_file.exists():
-                self._chdir(common_dir)
-                self._run_cmd(f"patch -p1 --fuzz=3 < {patch_file}", check=False)
-                self._chdir(self.work_dir)
+        self._chdir(common_dir)
+        # 个别 hunk 在某些内核版本上打不上是已知情况，由后面的兜底步骤补齐，所以不检查返回码
+        self._run_cmd(f"patch -p1 --fuzz=3 < {susfs_patch}", check=False)
+        self._chdir(self.work_dir)
         self._ensure_namespace_susfs_includes()
 
     def _ensure_namespace_susfs_includes(self):
