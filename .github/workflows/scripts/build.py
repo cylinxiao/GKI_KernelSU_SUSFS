@@ -74,7 +74,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--kernel-build-time", dest="kernel_build_time",
                         default=os.environ.get("KERNEL_BUILD_TIME") or None)
     parser.add_argument("--ksu-version-pin", dest="ksu_version_pin",
-                        default=os.environ.get("KSU_VERSION_PIN") or None)
+                        default=(os.environ.get("KSU_VERSION_PIN") or "").strip() or None)
     parser.add_argument("--matrix", "-m")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--list-configs", action="store_true")

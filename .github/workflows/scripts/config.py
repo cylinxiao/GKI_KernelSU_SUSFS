@@ -151,11 +151,22 @@ class BuildConfig:
         self._set_build_id()
 
     def _validate_ksu_pins(self):
-        # 两者都会拼进 shell 命令或写进 Makefile，只接受固定格式
-        if self.ksu_version_pin and not re.fullmatch(KSU_VERSION_PIN_RE, self.ksu_version_pin):
-            raise ValueError(f"无效的 kernelsu_version_pin: {self.ksu_version_pin}（应形如 v4.3.0-r2:3965）")
-        if self.susfs_commit and not re.fullmatch(r"[0-9a-f]{7,40}|HEAD~[0-9]+", self.susfs_commit):
+        # 这几项会拼进 shell 命令（curl … | bash、git checkout）或写进 Makefile，只接受固定格式
+        hash_re = r"[0-9a-f]{7,40}"
+        if self.kernelsu_commit:
+            self.kernelsu_commit = self.kernelsu_commit.lower()
+            if not re.fullmatch(hash_re, self.kernelsu_commit):
+                raise ValueError(f"无效的 kernelsu_commit: {self.kernelsu_commit}（应为 7-40 位提交哈希）")
+        if self.susfs_commit and not self.susfs_commit.startswith("HEAD~"):
+            self.susfs_commit = self.susfs_commit.lower()
+        if self.susfs_commit and not re.fullmatch(rf"{hash_re}|HEAD~[0-9]+", self.susfs_commit):
             raise ValueError(f"无效的 susfs_commit: {self.susfs_commit}（应为提交哈希或 HEAD~N）")
+        if self.ksu_version_pin:
+            if not re.fullmatch(KSU_VERSION_PIN_RE, self.ksu_version_pin):
+                raise ValueError(f"无效的 kernelsu_version_pin: {self.ksu_version_pin}（应形如 v4.3.0-r2:3965）")
+            # 版本号只在检出指定的 KernelSU 提交后才写进去，单给 pin 会被悄悄忽略
+            if not self.kernelsu_commit:
+                raise ValueError("kernelsu_version_pin 需要和 kernelsu_commit 一起使用")
 
     def ksu_version(self) -> Optional[tuple[str, str]]:
         """固定的 (tag 不带 v, 提交数)；没固定时为 None。"""
