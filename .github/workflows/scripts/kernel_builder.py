@@ -346,13 +346,12 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         # 内核构建文件默认按 GitHub 上 main 分支的实时提交数/最新 tag 计算版本，改为固定值：
         # main 上的提交取其自身的提交数和 tag，使内核版本号与同提交的官方管理器一致；
         # builtin 等分支沿用作者惯例，取 main 上最近 release tag 处的提交数和 tag
-        on_main = self._run_cmd("git merge-base --is-ancestor HEAD origin/main", check=False).returncode == 0
-        # main 上还有 manager-ci 等非版本 tag，只匹配 v 开头的版本 tag
-        describe = "git describe --tags --abbrev=0 --match 'v[0-9]*'"
-        ref = "HEAD" if on_main else self._run_cmd(
-            f"{describe} origin/main", capture_output=True).stdout.strip()
-        count = self._run_cmd(f"git rev-list --count {ref}", capture_output=True).stdout.strip()
-        tag = self._run_cmd(f"{describe} {ref}", capture_output=True).stdout.strip().lstrip("v")
+        pinned = self.config.ksu_version()
+        if pinned:
+            # 调用方直接给出版本号：复现旧版本时，对应的 tag 已被官方删除，git 里算不出来
+            (tag, count), ref = pinned, "kernelsu_version_pin"
+        else:
+            tag, count, ref = self._ksu_version_from_git()
         candidates = [ksu_dir / "kernel" / name for name in ("Kbuild", "Makefile")]
         build_file = next((f for f in candidates
                            if f.exists() and re.search(r'^LOCAL_COUNT\s*:=', f.read_text(encoding="utf-8"), re.M)), None)
@@ -365,6 +364,17 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
             raise RuntimeError(f"无法固定 KernelSU 版本: LOCAL_COUNT={n_count}, VERSION_TAG={n_tag}")
         build_file.write_text(content, encoding="utf-8")
         logger.info(f"KernelSU 版本已固定: 提交数 {count}, tag v{tag} (来源 {ref}, 文件 {build_file.name})")
+
+    def _ksu_version_from_git(self) -> tuple[str, str, str]:
+        """(tag 不带 v, 提交数, 来源 ref)。"""
+        on_main = self._run_cmd("git merge-base --is-ancestor HEAD origin/main", check=False).returncode == 0
+        # main 上还有 manager-ci 等非版本 tag，只匹配 v 开头的版本 tag
+        describe = "git describe --tags --abbrev=0 --match 'v[0-9]*'"
+        ref = "HEAD" if on_main else self._run_cmd(
+            f"{describe} origin/main", capture_output=True).stdout.strip()
+        count = self._run_cmd(f"git rev-list --count {ref}", capture_output=True).stdout.strip()
+        tag = self._run_cmd(f"{describe} {ref}", capture_output=True).stdout.strip().lstrip("v")
+        return tag, count, ref
 
     def add_bbg(self):
         if not self.config.use_bbg:

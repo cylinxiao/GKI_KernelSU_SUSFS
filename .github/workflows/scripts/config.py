@@ -10,6 +10,8 @@ SUSFS_REPO_URL = "https://gitlab.com/simonpunk/susfs4ksu"
 SUSFS_HEADER_URL = SUSFS_REPO_URL + "/-/raw/{branch}/kernel_patches/include/linux/susfs.h"
 # SukiSU-Ultra 于 2026-11 改名 SukiSU-Nova；旧地址目前还会跳转，但不能指望一直有效
 KSU_REPO = "SukiSU-Nova/SukiSU-Nova"
+# 固定 KernelSU 版本号的格式：<tag>:<提交数>，如 v4.3.0-r2:3965
+KSU_VERSION_PIN_RE = r"v?[0-9]+\.[0-9]+\.[0-9]+(?:-r[0-9]+)?:[0-9]+"
 
 
 def get_susfs_version() -> str:
@@ -135,6 +137,9 @@ class BuildConfig:
     kernel_release: Optional[str] = None
     # 写进 uname -v 的编译时间（如 "Tue Jan 21 13:39:43 UTC 2025"），让编出的内核与原厂一致；默认用实际编译时间
     kernel_build_time: Optional[str] = None
+    # 固定 KernelSU 版本号，格式 "<tag>:<提交数>"（如 v4.3.0-r2:3965）。SukiSU 改名 SukiSU-Nova 时删掉了
+    # 旧版本 tag，复现旧版本时无法再从 git 算出当时的版本号，由调用方给出
+    ksu_version_pin: Optional[str] = None
 
     def __post_init__(self):
         self._validate_android_version()
@@ -142,7 +147,22 @@ class BuildConfig:
         self._validate_kernel_android_compat()
         self._validate_sub_level()
         self._validate_kernel_pin()
+        self._validate_ksu_pins()
         self._set_build_id()
+
+    def _validate_ksu_pins(self):
+        # 两者都会拼进 shell 命令或写进 Makefile，只接受固定格式
+        if self.ksu_version_pin and not re.fullmatch(KSU_VERSION_PIN_RE, self.ksu_version_pin):
+            raise ValueError(f"无效的 kernelsu_version_pin: {self.ksu_version_pin}（应形如 v4.3.0-r2:3965）")
+        if self.susfs_commit and not re.fullmatch(r"[0-9a-f]{7,40}|HEAD~[0-9]+", self.susfs_commit):
+            raise ValueError(f"无效的 susfs_commit: {self.susfs_commit}（应为提交哈希或 HEAD~N）")
+
+    def ksu_version(self) -> Optional[tuple[str, str]]:
+        """固定的 (tag 不带 v, 提交数)；没固定时为 None。"""
+        if not self.ksu_version_pin:
+            return None
+        tag, count = self.ksu_version_pin.split(":")
+        return tag.lstrip("v"), count
 
     def _validate_kernel_pin(self):
         # 会被写进 mkcompile_h / init/Makefile，只接受 date 格式。日期可以是 "Jan  1"（date 默认补空格）
@@ -224,6 +244,8 @@ class BuildConfig:
             "kernel_ref": self.kernel_ref,
             "kernel_release": self.kernel_release,
             "kernel_build_time": self.kernel_build_time,
+            "susfs_commit": self.susfs_commit,
+            "ksu_version_pin": self.ksu_version_pin,
         }
 
 

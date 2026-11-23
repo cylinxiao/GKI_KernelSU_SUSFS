@@ -73,6 +73,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--kernel-release", dest="kernel_release", default=None)
     parser.add_argument("--kernel-build-time", dest="kernel_build_time",
                         default=os.environ.get("KERNEL_BUILD_TIME") or None)
+    parser.add_argument("--ksu-version-pin", dest="ksu_version_pin",
+                        default=os.environ.get("KSU_VERSION_PIN") or None)
     parser.add_argument("--matrix", "-m")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--list-configs", action="store_true")
@@ -105,6 +107,7 @@ def create_build_config(args: argparse.Namespace) -> BuildConfig:
         kernel_ref=args.kernel_ref,
         kernel_release=args.kernel_release,
         kernel_build_time=args.kernel_build_time,
+        ksu_version_pin=args.ksu_version_pin,
     )
 
 
