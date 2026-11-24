@@ -16,6 +16,24 @@ from kpm_tools import ensure_kpm_tools
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
+# scripts/setlocalversion 输出版本号的那一行（只认顶格的，函数体里缩进的 echo 不算）：
+# 6.3 起直接输出完整版本号 echo "${KERNELVERSION}${file_localversion}${config_localversion}...${scm_version}"；
+# 更早的只输出 x.y.z 之后的部分 echo "$res"，由 Makefile 拼上 KERNELVERSION
+SETLOCALVERSION_FULL_RE = re.compile(r'^echo "\$\{KERNELVERSION\}[^\n]*"$', re.M)
+SETLOCALVERSION_SUFFIX_RE = re.compile(r'^echo "\$res"$', re.M)
+
+
+def pin_setlocalversion(content: str, suffix: str) -> str:
+    """让 setlocalversion 输出固定的版本号：suffix 是设备 uname -r 在 x.y.z 之后的部分（含 -4k 等）。"""
+    for pattern, replacement in ((SETLOCALVERSION_FULL_RE, f'echo "${{KERNELVERSION}}{suffix}"'),
+                                 (SETLOCALVERSION_SUFFIX_RE, f'echo "{suffix}"')):
+        matches = list(pattern.finditer(content))
+        if matches:
+            last = matches[-1]
+            return content[:last.start()] + replacement + content[last.end():]
+    # 不认识的写法宁可停下：改错位置会编出版本号不对、vendor 模块加载不了的内核
+    raise RuntimeError("setlocalversion 里找不到输出版本号的那行 echo，不知道怎么固定版本号")
+
 
 @dataclass
 class BuildResult:
@@ -654,13 +672,7 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         release = self.config.kernel_release
         if not release.startswith(base + "-"):
             raise RuntimeError(f"kernel_release {release} 和源码版本 {base} 不一致")
-        content = setlocalversion.read_text()
-        marker = 'echo "$res"'
-        pos = content.rfind(marker)
-        if pos < 0:
-            raise RuntimeError("setlocalversion 里找不到 echo \"$res\"")
-        content = content[:pos] + f'echo "{release[len(base):]}"' + content[pos + len(marker):]
-        setlocalversion.write_text(content)
+        setlocalversion.write_text(pin_setlocalversion(setlocalversion.read_text(), release[len(base):]))
         logger.info(f"内核版本号固定为 {release}")
 
     def configure_kernel_name(self):
@@ -833,7 +845,9 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
             return False
 
     def _needs_kpm(self) -> bool:
-        return self.config.use_kpm and self.config.kernel_version != "6.6"
+        # 原先对 6.6 不注入（上游 2026-05 的改动，未说明原因）；内核端 CONFIG_KPM 照样打开，
+        # 不注入 kpimg 时 KPM 用不了。现在 6.6 也注入，注入失败会在 patch_kpm_image 里明确报错
+        return self.config.use_kpm
 
     def prepare_kpm_tools(self):
         """编译前就备好 kptools / kpimg：要下载且下载失败时立刻结束，不白编十几分钟。"""
@@ -853,8 +867,9 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         else:
             image_dir = self.work_dir / "bazel-bin/common/kernel_aarch64"
 
-        if not image_dir.exists():
-            return
+        if not (image_dir / "Image").exists():
+            # 以前这里静默跳过，编出来的包没有 KPM 却照样产出
+            raise RuntimeError(f"找不到要注入 KPM 的 Image: {image_dir / 'Image'}")
         self._chdir(image_dir)
         # kptools 显式指定 kpimg 修补当前目录的 Image，输出 oImage。
         # 注入空 kpimg 的镜像刷入后开机即死，因此检查 oImage 里确实带有 KernelPatch。
