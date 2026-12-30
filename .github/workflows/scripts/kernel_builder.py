@@ -845,9 +845,9 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
             return False
 
     def _needs_kpm(self) -> bool:
-        # 原先对 6.6 不注入（上游 2026-05 的改动，未说明原因）；内核端 CONFIG_KPM 照样打开，
-        # 不注入 kpimg 时 KPM 用不了。现在 6.6 也注入，注入失败会在 patch_kpm_image 里明确报错
-        return self.config.use_kpm
+        # 6.6 不注入 kpimg（同上游）：SukiSU 作者说明 6.6 暂不支持 KPM（有兼容性问题），
+        # 2026-11 在 gold 6.6.58 上实测注入后卡在开机画面
+        return self.config.use_kpm and self.config.kernel_version != "6.6"
 
     def prepare_kpm_tools(self):
         """编译前就备好 kptools / kpimg：要下载且下载失败时立刻结束，不白编十几分钟。"""
